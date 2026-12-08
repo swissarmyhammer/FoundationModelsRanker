@@ -282,4 +282,66 @@ struct BM25RankerTests {
         let fused = RRF.fuse(rankedLists: [bm25Ranking, trigramRanking], weights: [1.0, 1.0])
         #expect(fused[0]! > fused[1]!)
     }
+
+    // MARK: - The order of the sum
+
+    /// Eight query terms, each in two of four documents. The weighted term
+    /// frequencies were chosen so that the order of the sum changes its last bits:
+    /// about 99.5% of the orders of these eight terms give other bits than the
+    /// query order (measured on 20,000 random orders with IEEE doubles). So a
+    /// return to the `Set` order fails the first test below in almost each process.
+    private static let orderQuery = [
+        "delta", "alpha", "hotel", "echo", "golf", "charlie", "foxtrot", "bravo",
+    ]
+    private static let orderCorpus = BM25Corpus(
+        queryTokens: orderQuery,
+        documents: [
+            (7, Set(orderQuery)),
+            (3, Set(["alpha", "delta", "golf"])),
+            (11, Set(["bravo", "foxtrot"])),
+            (5, Set(["echo", "charlie", "hotel"])),
+        ]
+    )
+    private static let orderFrequency: [String: Double] = [
+        "delta": 2.81, "alpha": 0.63, "hotel": 2.16, "echo": 0.33,
+        "golf": 4.53, "charlie": 1.36, "foxtrot": 1.48, "bravo": 4.73,
+    ]
+
+    /// The hand sum of the terms in the given order, with the arithmetic of
+    /// `BM25Corpus.score`.
+    private func handSum(_ terms: [String]) -> Double {
+        let averageLength = (7.0 + 3.0 + 11.0 + 5.0) / 4.0
+        var sum = 0.0
+        for term in terms {
+            sum += referenceTerm(
+                n: 4, df: 2, tf: Self.orderFrequency[term]!, documentLength: 7,
+                averageDocumentLength: averageLength)
+        }
+        return sum
+    }
+
+    /// The score adds the distinct terms in the order of their first occurrence
+    /// in `queryTokens`, so it is the same in each process. A `Set` order is
+    /// seeded at random in each process, and a sum in that order could differ in
+    /// its last bits after a restart. The bits are compared, not a tolerance.
+    @Test
+    func theSumIsInTheOrderOfTheFirstOccurrenceOfEachTerm() {
+        let score = Self.orderCorpus.score(
+            weightedTermFrequency: Self.orderFrequency, documentLength: 7,
+            queryTokens: Self.orderQuery)
+
+        #expect(score.bitPattern == handSum(Self.orderQuery).bitPattern)
+        // The data shows the order: another order gives other bits.
+        #expect(handSum(Array(Self.orderQuery.reversed())).bitPattern != score.bitPattern)
+    }
+
+    /// A repeated term counts one time, at its first place.
+    @Test
+    func aRepeatedTermCountsOneTimeAtItsFirstPlace() {
+        let score = Self.orderCorpus.score(
+            weightedTermFrequency: Self.orderFrequency, documentLength: 7,
+            queryTokens: Self.orderQuery + ["alpha", "delta"])
+
+        #expect(score.bitPattern == handSum(Self.orderQuery).bitPattern)
+    }
 }

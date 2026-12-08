@@ -115,7 +115,9 @@ public struct BM25Corpus: Sendable {
     ///     document; a term missing from this map is treated as `0.0`.
     ///   - documentLength: the document's unweighted token count (`|D|`).
     ///   - queryTokens: the tokenized query; deduplicated internally so a
-    ///     repeated query term is not double-counted.
+    ///     repeated query term is not double-counted. The terms are added in the
+    ///     order of their first occurrence, so the same query gives the same bits
+    ///     in each process.
     /// - Returns: the BM25 score — always finite, `0.0` when no query term
     ///   matches or the corpus is empty.
     public func score(
@@ -127,7 +129,12 @@ public struct BM25Corpus: Sendable {
         guard averageDocumentLength > 0 else { return 0.0 }
         let lengthNorm = BM25.k1 * (1.0 - BM25.b + BM25.b * Double(documentLength) / averageDocumentLength)
 
-        let distinctTerms = Set(queryTokens)
+        // The distinct terms in the order of their first occurrence. A `Set` has an
+        // order that each process seeds at random, so a sum in that order can differ
+        // in its last bits from one process to the next, and two near-equal
+        // documents could change places after a restart.
+        var seen: Set<String> = []
+        let distinctTerms = queryTokens.filter { seen.insert($0).inserted }
         return distinctTerms.reduce(0.0) { total, term in
             guard let termFrequency = weightedTermFrequency[term], termFrequency != 0.0 else { return total }
             let idf = inverseDocumentFrequency(forTerm: term)
